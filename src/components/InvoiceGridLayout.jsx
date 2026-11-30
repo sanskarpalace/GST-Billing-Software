@@ -282,9 +282,17 @@ function TallyLayout({ ctx }) {
                 {topRefRows.map((r, idx) => (
                   <tr key={idx}>{refCell(r[0], r[1])}{refCell(r[2], r[3])}</tr>
                 ))}
-                {extraRef.map(([k, v]) => (
-                  <tr key={k}><td colSpan={2} style={{ ...cell, height: 'auto' }}><span style={small}>{k}: </span><strong>{v}</strong></td></tr>
-                ))}
+                {/* Stay details as paired boxed cells (two per row) to match the
+                    Tally ref-box look: Check-in | Check-out, Nights | Reverse… */}
+                {Array.from({ length: Math.ceil(extraRef.length / 2) }, (_, i) => {
+                  const a = extraRef[i * 2], b = extraRef[i * 2 + 1];
+                  return (
+                    <tr key={`x${i}`}>
+                      {refCell(a[0], a[1])}
+                      {b ? refCell(b[0], b[1]) : <td style={{ ...cell, width: '50%', height: 34 }} />}
+                    </tr>
+                  );
+                })}
                 {showDeliveryTerms && (
                   <tr><td colSpan={2} style={cell}><div style={small}>Terms of Delivery</div><div>{orderMap.deliveryTerms}</div></td></tr>
                 )}
