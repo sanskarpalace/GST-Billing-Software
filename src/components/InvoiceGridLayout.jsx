@@ -247,8 +247,14 @@ function TallyLayout({ ctx }) {
   // bill, where it always printed empty and added a page-stretching blank row.
   // Show it only when it actually has text.
   const showDeliveryTerms = !!String(orderMap.deliveryTerms || '').trim();
+  // Only keep ref rows that actually carry a value. The dispatch/delivery boxes
+  // (Delivery Note, Mode/Terms, Reference No, Buyer's Order, Dispatch Doc,
+  // Dispatched through, Destination…) are goods-logistics fields a hotel never
+  // fills — rendering them empty added ~6 blank rows and pushed the bill onto a
+  // second page. Invoice No. / Dated is always shown.
+  const topRefRows = [refBoxes[0], ...refBoxes.slice(1).filter((r) => r[1] || r[3])];
   const refCell = (k, v) => (
-    <td style={{ ...cell, width: '25%', height: 34 }}>
+    <td style={{ ...cell, width: '50%', height: 34 }}>
       <div style={small}>{k}</div>
       <div>{v || ''}</div>
     </td>
@@ -264,38 +270,34 @@ function TallyLayout({ ctx }) {
   return (
     <div className="grid-inv grid-inv-tally" style={{ padding: '7mm 8mm', color: '#111827', fontSize: '0.78rem', lineHeight: 1.35 }}>
       <div {...blockProps} style={{ textAlign: 'center', fontWeight: 800, fontSize: '1.15rem', marginBottom: 4 }}>{invoiceTitle}</div>
-      <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+      <table style={{ width: '100%', borderCollapse: 'collapse', tableLayout: 'fixed' }}>
         <tbody>
           <tr {...blockProps}>
-            <td style={{ ...cell, width: '50%' }} rowSpan={4}><SellerBlock ctx={ctx} tally /></td>
-            {refCell(...refBoxes[0].slice(0, 2))}{refCell(...refBoxes[0].slice(2))}
+            <td style={{ ...cell, width: '50%' }}><SellerBlock ctx={ctx} tally /></td>
+            <td style={{ ...cell, width: '50%', padding: 0 }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse' }}><tbody>
+                {topRefRows.map((r, idx) => (
+                  <tr key={idx}>{refCell(r[0], r[1])}{refCell(r[2], r[3])}</tr>
+                ))}
+              </tbody></table>
+            </td>
           </tr>
-          {refBoxes.slice(1, 4).map((r) => (
-            <tr key={r[0]} {...blockProps}>{refCell(r[0], r[1])}{refCell(r[2], r[3])}</tr>
-          ))}
           <tr {...blockProps}>
-            <td style={cell} rowSpan={2 + (extraRef.length ? 1 : 0) + (showDeliveryTerms ? 1 : 0)}>
+            <td style={{ ...cell, width: '50%' }}>
               {shipTo && <><PartyBlock ctx={ctx} heading="Consignee (Ship to)" party={shipTo} /><div style={{ height: 6 }} /></>}
               <PartyBlock ctx={ctx} heading="Buyer (Bill to)" party={client} withContact />
             </td>
-            {refCell(refBoxes[4][0], refBoxes[4][1])}{refCell(refBoxes[4][2], refBoxes[4][3])}
+            <td style={{ ...cell, width: '50%' }}>
+              {extraRef.map(([k, v]) => <div key={k}><span style={small}>{k}: </span><strong>{v}</strong></div>)}
+              {showDeliveryTerms && (
+                <div style={{ marginTop: extraRef.length ? 6 : 0 }}>
+                  <div style={small}>Terms of Delivery</div>
+                  <div>{orderMap.deliveryTerms}</div>
+                </div>
+              )}
+              {!extraRef.length && !showDeliveryTerms && <div style={small}>&nbsp;</div>}
+            </td>
           </tr>
-          <tr {...blockProps}>{refCell(refBoxes[5][0], refBoxes[5][1])}{refCell(refBoxes[5][2], refBoxes[5][3])}</tr>
-          {extraRef.length > 0 && (
-            <tr {...blockProps}>
-              <td style={cell} colSpan={2}>
-                {extraRef.map(([k, v]) => <div key={k}><span style={small}>{k}: </span><strong>{v}</strong></div>)}
-              </td>
-            </tr>
-          )}
-          {showDeliveryTerms && (
-            <tr {...blockProps}>
-              <td style={{ ...cell, height: 48 }} colSpan={2}>
-                <div style={small}>Terms of Delivery</div>
-                <div>{orderMap.deliveryTerms}</div>
-              </td>
-            </tr>
-          )}
         </tbody>
       </table>
       {orderMap.workDetails && (
