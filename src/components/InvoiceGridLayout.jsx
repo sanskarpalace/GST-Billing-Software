@@ -274,11 +274,20 @@ function TallyLayout({ ctx }) {
         <tbody>
           <tr {...blockProps}>
             <td style={{ ...cell, width: '50%' }}><SellerBlock ctx={ctx} tally /></td>
-            <td style={{ ...cell, width: '50%', padding: 0 }}>
+            {/* One continuous meta column on the right (Invoice No./Dated + any
+                refs + stay details), spanning both the seller and buyer blocks so
+                there's no stretched blank gap under the invoice number. */}
+            <td style={{ ...cell, width: '50%', padding: 0, verticalAlign: 'top' }} rowSpan={2}>
               <table style={{ width: '100%', borderCollapse: 'collapse' }}><tbody>
                 {topRefRows.map((r, idx) => (
                   <tr key={idx}>{refCell(r[0], r[1])}{refCell(r[2], r[3])}</tr>
                 ))}
+                {extraRef.map(([k, v]) => (
+                  <tr key={k}><td colSpan={2} style={{ ...cell, height: 'auto' }}><span style={small}>{k}: </span><strong>{v}</strong></td></tr>
+                ))}
+                {showDeliveryTerms && (
+                  <tr><td colSpan={2} style={cell}><div style={small}>Terms of Delivery</div><div>{orderMap.deliveryTerms}</div></td></tr>
+                )}
               </tbody></table>
             </td>
           </tr>
@@ -286,16 +295,6 @@ function TallyLayout({ ctx }) {
             <td style={{ ...cell, width: '50%' }}>
               {shipTo && <><PartyBlock ctx={ctx} heading="Consignee (Ship to)" party={shipTo} /><div style={{ height: 6 }} /></>}
               <PartyBlock ctx={ctx} heading="Buyer (Bill to)" party={client} withContact />
-            </td>
-            <td style={{ ...cell, width: '50%' }}>
-              {extraRef.map(([k, v]) => <div key={k}><span style={small}>{k}: </span><strong>{v}</strong></div>)}
-              {showDeliveryTerms && (
-                <div style={{ marginTop: extraRef.length ? 6 : 0 }}>
-                  <div style={small}>Terms of Delivery</div>
-                  <div>{orderMap.deliveryTerms}</div>
-                </div>
-              )}
-              {!extraRef.length && !showDeliveryTerms && <div style={small}>&nbsp;</div>}
             </td>
           </tr>
         </tbody>
