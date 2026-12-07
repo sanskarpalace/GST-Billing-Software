@@ -3,7 +3,7 @@ import { ArrowLeft, Plus, Trash2, Download, UserPlus, Pencil, Settings, ChevronU
 import { jsPDF } from 'jspdf';
 import html2canvas from 'html2canvas';
 import { saveBill, deleteBill, applyStockChanges, getNextInvoiceNumber, getTermsTemplates, getAllClients, saveClient, getProfile, getAllProducts, getInvoiceDisplayOptions, saveInvoiceDisplayOptions, getAllProfiles, getRegionMode, saveRecurring, getAllRecurring, getAllBills, lookupGstin } from '../store';
-import { INVOICE_TYPES, businessKeyOf, GST_DOC_NUMBER, COUNTRIES, printedSubtotal, deliveryChargeLine, stockEffect, appliedStock, stockDelta, generateEWayBillJSON, formatCurrency, getCountryConfig, getStatesForCountry, getAllUnits, addCustomUnit, removeCustomUnit, getCountriesForRegion, TDS_SECTIONS, TCS_SECTIONS, REMOVED_TCS_SECTIONS, TERMS_PRESETS, getActiveAccounts, getDefaultAccount, getAccountById, getDefaultUnitForMode, filterUnitsByMode, PAPER_SIZES, getPaperSize, computeInvoiceTotals, clientYearToDate, htmlHasText, ORDER_DETAIL_FIELDS, invoiceOptionOn, DEFAULT_DECLARATION, decodeGstin, safePageBoundaries, localToday, toLocalIsoDate, parseLocalDate, paymentStatusFor } from '../utils';
+import { INVOICE_TYPES, businessKeyOf, GST_DOC_NUMBER, COUNTRIES, printedSubtotal, deliveryChargeLine, stockEffect, appliedStock, stockDelta, generateEWayBillJSON, formatCurrency, getCountryConfig, getStatesForCountry, getAllUnits, addCustomUnit, removeCustomUnit, getCountriesForRegion, TDS_SECTIONS, TCS_SECTIONS, REMOVED_TCS_SECTIONS, TERMS_PRESETS, getActiveAccounts, getDefaultAccount, getAccountById, getDefaultUnitForMode, filterUnitsByMode, PAPER_SIZES, getPaperSize, computeInvoiceTotals, clientYearToDate, htmlHasText, ORDER_DETAIL_FIELDS, invoiceOptionOn, DEFAULT_DECLARATION, decodeGstin, safePageBoundaries, localToday, toLocalIsoDate, parseLocalDate, paymentStatusFor, isCancelledBill } from '../utils';
 import { getPrintSettings, savePrintSettings } from '../utils/printSettings';
 import { openWhatsAppShare } from '../utils/share';
 import { confirmAction, promptAction } from './ConfirmModal';
@@ -1875,6 +1875,21 @@ export default function InvoiceGenerator({ onBack, profile: profileProp, editing
     // The number this bill actually ended up under: the 409 retry below can
     // move it, and the recurring template + callers must use the real one.
     let savedNumber = bill.id;
+    // Frees a number held by a cancelled invoice so it can be re-issued. The
+    // cancelled record is preserved (re-keyed under an internal "~void~" id with
+    // its displayed invoiceNumber unchanged, so History still lists it) and the
+    // original key is deleted. Returns false — changing nothing — if the number
+    // is free or held by a live (non-cancelled) bill, so a real clash still errors.
+    const archiveCancelledHolder = async (id) => {
+      let existing = null;
+      try { existing = (await getAllBills()).find((b) => b.id === id) || null; }
+      catch { return false; }
+      if (!existing || !isCancelledBill(existing)) return false;
+      const archivedId = `${id}~void~${Date.now()}`;
+      await saveBill({ ...existing, id: archivedId, numberFreedFrom: id }, { overwrite: true });
+      await deleteBill(id);
+      return true;
+    };
     try {
       await saveBill(bill, { overwrite: shouldOverwrite });
       // v1.10.24 — Follow-up: write the `credit-transferred-out` entries
@@ -1953,11 +1968,36 @@ export default function InvoiceGenerator({ onBack, profile: profileProp, editing
       hasBeenSaved.current = true;
       isDirty.current = false; // v1.10.22 — successful save clears dirty flag
     } catch (err) {
-      if (err?.status === 409 && renameFrom) {
+      if (err?.status !== 409) throw err;
+      // Reuse a cancelled invoice's number. If the number we're saving under is
+      // held only by a cancelled (voided) invoice, archive that cancelled record
+      // aside — kept in history under a freed internal key, its displayed number
+      // unchanged — and take the number for this bill. User asked for this so a
+      // mistaken bill can be cancelled and its number re-issued cleanly.
+      // Only reuse when the number was a human choice (a rename, or a typed
+      // number that isn't the auto-generated one). A purely auto-numbered bill
+      // that merely lagged onto an existing id should still skip forward.
+      const userChoseNumber = !!renameFrom || !(isNewDoc && bill.id === peekedNumber.current);
+      let reused = false;
+      try {
+        if (userChoseNumber && await archiveCancelledHolder(bill.id)) {
+          await saveBill(bill, { overwrite: false });
+          savedNumber = bill.id;
+          hasBeenSaved.current = true;
+          isDirty.current = false;
+          setDetails(prev => ({ ...prev, invoiceNumber: bill.id }));
+          toast(`Reused invoice number ${bill.id} — the cancelled copy is kept in history.`, 'info');
+          reused = true;
+        }
+      } catch (reuseErr) {
+        if (reuseErr?.status !== 409) throw reuseErr;
+        // archiving raced with another save → fall through to normal handling.
+      }
+      if (!reused && renameFrom) {
         toast(`Invoice number ${bill.id} is already used by another invoice. This invoice is still saved as ${renameFrom}.`, 'error');
         return null;
       }
-      if (err?.status === 409) {
+      if (!reused) {
         // v1.10.23 — reported (GH #16): "A bill with this invoice number
         // already exists" on create/update/status-change/add-payment. Root
         // cause: the atomic counter can lag behind the actual bills on
@@ -2007,8 +2047,6 @@ export default function InvoiceGenerator({ onBack, profile: profileProp, editing
           toast(`Invoice number ${bill.id} already exists. Change it before saving.`, 'error');
           return null;
         }
-      } else {
-        throw err;
       }
     }
 
