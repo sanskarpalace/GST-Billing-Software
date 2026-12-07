@@ -259,7 +259,10 @@ export default function Dashboard({ onNew, onEdit, onPrint, onDuplicate, onConve
   }, [bills]);
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState('all');
-  const [statusFilter, setStatusFilter] = useState('all');
+  // Default to 'active' = every live bill, cancelled ones hidden. Cancelled
+  // bills pile up at the top and clutter the day-to-day view; pick 'All (incl.
+  // cancelled)' or 'Cancelled' from the Status filter to see them.
+  const [statusFilter, setStatusFilter] = useState('active');
   const [fyFilter, setFyFilter] = useState('all');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
@@ -455,7 +458,8 @@ export default function Dashboard({ onNew, onEdit, onPrint, onDuplicate, onConve
       );
     }
     if (typeFilter !== 'all') result = result.filter(b => (b.invoiceType || 'tax-invoice') === typeFilter);
-    if (statusFilter !== 'all') result = result.filter(b => (b.status || 'unpaid') === statusFilter);
+    if (statusFilter === 'active') result = result.filter(b => !isCancelledBill(b));
+    else if (statusFilter !== 'all') result = result.filter(b => (b.status || 'unpaid') === statusFilter);
     if (fyFilter !== 'all') {
       const fy = fyOptions.find(f => f.value === fyFilter);
       if (fy) result = result.filter(b => b.invoiceDate >= fy.from && b.invoiceDate <= fy.to);
@@ -1143,12 +1147,12 @@ export default function Dashboard({ onNew, onEdit, onPrint, onDuplicate, onConve
   };
 
   const clearFilters = () => {
-    setSearch(''); setTypeFilter('all'); setStatusFilter('all'); setFyFilter('all'); setDateFrom(''); setDateTo('');
+    setSearch(''); setTypeFilter('all'); setStatusFilter('active'); setFyFilter('all'); setDateFrom(''); setDateTo('');
   };
 
   // v1.10.4 — trivial boolean, still cheap but consistent with the rest.
   const hasFilters = useMemo(
-    () => Boolean(search || typeFilter !== 'all' || statusFilter !== 'all' || fyFilter !== 'all' || dateFrom || dateTo),
+    () => Boolean(search || typeFilter !== 'all' || statusFilter !== 'active' || fyFilter !== 'all' || dateFrom || dateTo),
     [search, typeFilter, statusFilter, fyFilter, dateFrom, dateTo]);
 
   const sendReminder = (bill) => {
@@ -1430,13 +1434,14 @@ export default function Dashboard({ onNew, onEdit, onPrint, onDuplicate, onConve
             {Object.entries(INVOICE_TYPES).map(([key, val]) => <option key={key} value={key}>{val.label}</option>)}
           </select>
           <select className="filter-select" value={statusFilter} onChange={e => setStatusFilter(e.target.value)}>
-            <option value="all">All Status</option>
+            <option value="active">Active (hide cancelled)</option>
             <option value="unpaid">Unpaid</option>
             <option value="partial">Partial</option>
             <option value="paid">Paid</option>
             <option value="overdue">Overdue</option>
             {/* v1.10.74 - rows can be Cancelled, so the filter needs it too */}
             <option value="cancelled">Cancelled</option>
+            <option value="all">All (incl. cancelled)</option>
           </select>
           <input type="date" className="filter-date" value={dateFrom} onChange={e => setDateFrom(e.target.value)} title="From" />
           <input type="date" className="filter-date" value={dateTo} onChange={e => setDateTo(e.target.value)} title="To" />
