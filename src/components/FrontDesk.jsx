@@ -357,8 +357,8 @@ export default function FrontDesk({ profile, onCreateInvoiceFromStay, onOpenRece
           {st.key === 'occupied' && <>
             <button className="btn btn-secondary" style={btnSm} onClick={() => setItemsModal(b)} title="Items issued to this room — collect back / chargeable"><Package size={13} /> Items{(b.roomItems || []).length ? ` (${(b.roomItems || []).length})` : ''}</button>
             <button className="btn btn-secondary" style={btnSm} onClick={() => setExtendModal(b)} title="Extend this stay — push the check-out date later"><CalendarPlus size={13} /> Extend</button>
-            <button className="btn btn-primary" style={btnSm} onClick={() => setCheckoutModal(b)} title="Check out and create the GST invoice"><ReceiptText size={13} /> Checkout &amp; bill</button>
-            <button className="btn btn-secondary" style={btnSq} onClick={() => doCheckOutOnly(b)} title="Check out without billing"><LogOut size={13} /></button>
+            <button className="btn btn-primary" style={btnSm} onClick={() => billFromBooking(b)} title="Create the GST invoice for this stay (does not check out)"><ReceiptText size={13} /> Bill</button>
+            <button className="btn btn-secondary" style={btnSq} onClick={() => doCheckOutOnly(b)} title="Check out — free the room"><LogOut size={13} /></button>
             <button className="btn btn-secondary" style={btnSq} onClick={() => cancelBooking(b, 'check-in')} title="Cancel this check-in (mistake) — frees the room, no bill"><Trash2 size={13} /></button>
           </>}
         </div>
