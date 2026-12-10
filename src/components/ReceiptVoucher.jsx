@@ -10,6 +10,27 @@ import HelpButton from './HelpButton';
 
 const PAYMENT_MODES = ['Bank Transfer', 'UPI', 'Cash', 'Cheque', 'Card', 'Other'];
 
+// Receipt layout CSS — shared by the print window and the PDF renderer so both
+// look identical.
+const RECEIPT_CSS = `
+  body { font-family: 'Inter', Arial, sans-serif; margin: 0; padding: 2rem; color: #1a1a2e; }
+  .receipt-box { max-width: 600px; margin: 0 auto; border: 2px solid #e2e8f0; border-radius: 8px; padding: 2rem; }
+  .receipt-header { text-align: center; margin-bottom: 1.5rem; border-bottom: 2px solid #e2e8f0; padding-bottom: 1rem; }
+  .receipt-title { font-size: 1.5rem; font-weight: 800; color: #0f172a; margin: 0; }
+  .receipt-subtitle { font-size: 0.8rem; color: #64748b; margin: 0.25rem 0 0; }
+  .receipt-row { display: flex; justify-content: space-between; padding: 0.5rem 0; font-size: 0.9rem; border-bottom: 1px solid #f1f5f9; }
+  .receipt-label { color: #64748b; font-weight: 500; }
+  .receipt-value { color: #1e293b; font-weight: 600; }
+  .receipt-amount { font-size: 1.5rem; font-weight: 800; color: #1e40af; text-align: center; margin: 1.5rem 0; padding: 1rem; background: #eff6ff; border-radius: 8px; }
+  .receipt-words { font-size: 0.85rem; color: #334155; font-style: italic; text-align: center; margin-bottom: 1.5rem; }
+  .receipt-footer { display: flex; justify-content: space-between; margin-top: 3rem; padding-top: 1rem; }
+  .receipt-sig { text-align: center; }
+  .receipt-sig-line { width: 180px; border-bottom: 1.5px solid #1e293b; margin-bottom: 0.25rem; }
+  .receipt-sig-label { font-size: 0.75rem; color: #64748b; }
+  .business-name { font-size: 1.1rem; font-weight: 700; margin-bottom: 0.25rem; }
+  .business-details { font-size: 0.75rem; color: #64748b; }
+`;
+
 // date is filled in when the form opens (localToday): set here it was the
 // day the app was loaded, in UTC.
 const emptyForm = {
@@ -295,22 +316,7 @@ export default function ReceiptVoucher() {
       printWindow.document.write(`
         <html><head><title>Receipt ${receipt.receiptNo}</title>
         <style>
-          body { font-family: 'Inter', Arial, sans-serif; margin: 0; padding: 2rem; color: #1a1a2e; }
-          .receipt-box { max-width: 600px; margin: 0 auto; border: 2px solid #e2e8f0; border-radius: 8px; padding: 2rem; }
-          .receipt-header { text-align: center; margin-bottom: 1.5rem; border-bottom: 2px solid #e2e8f0; padding-bottom: 1rem; }
-          .receipt-title { font-size: 1.5rem; font-weight: 800; color: #0f172a; margin: 0; }
-          .receipt-subtitle { font-size: 0.8rem; color: #64748b; margin: 0.25rem 0 0; }
-          .receipt-row { display: flex; justify-content: space-between; padding: 0.5rem 0; font-size: 0.9rem; border-bottom: 1px solid #f1f5f9; }
-          .receipt-label { color: #64748b; font-weight: 500; }
-          .receipt-value { color: #1e293b; font-weight: 600; }
-          .receipt-amount { font-size: 1.5rem; font-weight: 800; color: #1e40af; text-align: center; margin: 1.5rem 0; padding: 1rem; background: #eff6ff; border-radius: 8px; }
-          .receipt-words { font-size: 0.85rem; color: #334155; font-style: italic; text-align: center; margin-bottom: 1.5rem; }
-          .receipt-footer { display: flex; justify-content: space-between; margin-top: 3rem; padding-top: 1rem; }
-          .receipt-sig { text-align: center; }
-          .receipt-sig-line { width: 180px; border-bottom: 1.5px solid #1e293b; margin-bottom: 0.25rem; }
-          .receipt-sig-label { font-size: 0.75rem; color: #64748b; }
-          .business-name { font-size: 1.1rem; font-weight: 700; margin-bottom: 0.25rem; }
-          .business-details { font-size: 0.75rem; color: #64748b; }
+          ${RECEIPT_CSS}
           @media print { body { margin: 0; } .receipt-box { border: none; } }
         </style></head><body>
         ${el.innerHTML}
@@ -322,13 +328,11 @@ export default function ReceiptVoucher() {
     }, 100);
   };
 
-  // Share a receipt as a text summary. Prefers the OS share sheet (so the user
-  // can pick WhatsApp, Email, etc. and the PDF route is left to Print), and
-  // falls back to a WhatsApp deep-link prefilled with the client's saved phone
-  // on desktop / older browsers.
-  const shareReceipt = async (rcp) => {
+  // The short caption that rides with the shared PDF (and is all the client
+  // sees on desktop, where the browser can't attach a file to WhatsApp Web).
+  const buildReceiptMessage = (rcp) => {
     const biz = profile?.businessName || 'Payment Receipt';
-    const lines = [
+    return [
       `*Payment Receipt — ${biz}*`,
       `Receipt No: ${rcp.receiptNo}`,
       rcp.date ? `Date: ${new Date(rcp.date).toLocaleDateString('en-IN')}` : '',
@@ -339,15 +343,76 @@ export default function ReceiptVoucher() {
       rcp.referenceNo ? `Reference: ${rcp.referenceNo}` : '',
       '',
       'Thank you.',
-    ].filter(Boolean);
-    const msg = lines.join('\n');
+    ].filter(Boolean).join('\n');
+  };
+
+  // Render the receipt to a PDF Blob. Reuses the hidden print preview (receiptRef)
+  // and the shared RECEIPT_CSS so the PDF matches what Print produces.
+  const generateReceiptPdfBlob = async (rcp) => {
+    setPreviewReceipt(rcp);
+    // Let React paint the hidden preview before we read its markup.
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 120))));
+    const src = receiptRef.current;
+    if (!src) { setPreviewReceipt(null); throw new Error('receipt preview not ready'); }
+    const { jsPDF } = await import('jspdf');
+    const html2canvas = (await import('html2canvas')).default;
+    const container = document.createElement('div');
+    container.style.cssText = 'position:fixed;left:-99999px;top:0;width:640px;background:#fff;';
+    container.innerHTML = `<style>${RECEIPT_CSS}</style>${src.innerHTML}`;
+    document.body.appendChild(container);
+    try {
+      const canvas = await html2canvas(container, { scale: 2, backgroundColor: '#ffffff', useCORS: false, logging: false });
+      const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
+      const pw = doc.internal.pageSize.getWidth();
+      const ph = doc.internal.pageSize.getHeight();
+      let w = pw, h = canvas.height * pw / canvas.width;
+      if (h > ph) { h = ph; w = canvas.width * ph / canvas.height; }
+      doc.addImage(canvas.toDataURL('image/jpeg', 0.95), 'JPEG', (pw - w) / 2, 0, w, h);
+      return doc.output('blob');
+    } finally {
+      document.body.removeChild(container);
+      setPreviewReceipt(null);
+    }
+  };
+
+  // Share a receipt as a PDF. On mobile the OS share sheet attaches the file
+  // (WhatsApp / Email / anywhere); on desktop, where browsers can't hand a file
+  // to WhatsApp Web, it opens the chat with the caption and downloads the PDF to
+  // drag in. Client phone is matched from the saved clients list by name.
+  const shareReceipt = async (rcp) => {
+    const msg = buildReceiptMessage(rcp);
     const match = clients.find(c => (c.name || '').trim().toLowerCase() === (rcp.clientName || '').trim().toLowerCase());
     const phone = match?.phone || '';
+    const fileName = `${String(rcp.receiptNo || 'receipt').replace(/[\\/:*?"<>|]+/g, '-')}.pdf`;
     if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
-      try { await navigator.share({ title: `Receipt ${rcp.receiptNo}`, text: msg }); return; }
-      catch (e) { if (e?.name === 'AbortError') return; /* else fall through */ }
+      try {
+        toast('Preparing PDF for share…', 'info', 1500);
+        const blob = await generateReceiptPdfBlob(rcp);
+        const file = new File([blob], fileName, { type: 'application/pdf' });
+        if (typeof navigator.canShare === 'function' && navigator.canShare({ files: [file] })) {
+          await navigator.share({ title: `Receipt ${rcp.receiptNo}`, text: msg, files: [file] });
+          return;
+        }
+      } catch (e) {
+        if (e?.name === 'AbortError') return;
+        console.warn('Web Share failed, falling back to WhatsApp + download:', e);
+      }
     }
+    // Desktop fallback: open WhatsApp first (counts as the click), then download.
     openWhatsAppShare(phone, msg);
+    let downloaded = false;
+    try {
+      const blob = await generateReceiptPdfBlob(rcp);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = fileName;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+      downloaded = true;
+    } catch { /* PDF failed — the chat still opens with the caption */ }
+    toast(downloaded
+      ? `PDF downloaded. Drag it into the WhatsApp chat${phone ? '' : ' (choose the contact there)'} — browsers can't attach it for you.`
+      : 'WhatsApp opened with the receipt details.', 'info', 7000);
   };
 
   // v1.10.67 (#66 item 12) — no money is owed on a cancelled invoice.
@@ -597,7 +662,7 @@ export default function ReceiptVoucher() {
                     <td>
                       <div className="table-actions">
                         <button className="icon-btn icon-btn-blue" onClick={() => printReceipt(rcp)} title="Print"><Printer size={15} /></button>
-                        <button className="icon-btn icon-btn-green" onClick={() => shareReceipt(rcp)} title="Share (WhatsApp / apps)"><Share2 size={15} /></button>
+                        <button className="icon-btn icon-btn-green" onClick={() => shareReceipt(rcp)} title="Share PDF (WhatsApp / apps)"><Share2 size={15} /></button>
                         <button className="icon-btn" onClick={() => openEdit(rcp)} title="Edit"><Pencil size={15} /></button>
                         <button className="icon-btn icon-btn-red" onClick={() => handleDelete(rcp.id)} title="Delete"><Trash2 size={15} /></button>
                       </div>
