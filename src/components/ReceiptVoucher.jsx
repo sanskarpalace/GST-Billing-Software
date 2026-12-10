@@ -648,6 +648,7 @@ export default function ReceiptVoucher() {
                   <th>Receipt No</th>
                   <th>Client</th>
                   <th>Against Invoice</th>
+                  <th>Against Event</th>
                   <th style={{ textAlign: 'right' }}>Amount</th>
                   <th>Mode</th>
                   <th className="col-center">Actions</th>
@@ -660,6 +661,7 @@ export default function ReceiptVoucher() {
                     <td><span className="invoice-badge">{rcp.receiptNo}</span></td>
                     <td className="font-medium">{rcp.clientName}</td>
                     <td className="text-muted">{rcp.againstInvoice || '-'}</td>
+                    <td className="text-muted">{rcp.eventName || '-'}</td>
                     <td style={{ textAlign: 'right' }} className="font-bold">{formatCurrency(rcp.amount)}</td>
                     <td className="text-muted">{rcp.paymentMode}</td>
                     <td>
