@@ -468,8 +468,11 @@ export default function ReceiptVoucher() {
           <div className="modal-content" onClick={e => e.stopPropagation()} style={{ maxWidth: '600px' }}>
             <h3 className="section-title">{editingId ? 'Edit Payment Receipt' : 'New Payment Receipt'}</h3>
 
-            {/* Quick select from unpaid invoices */}
-            {unpaidBills.length > 0 && !form.againstInvoice && (
+            {/* Quick select from unpaid invoices — a shortcut for NEW receipts
+                only. When editing an existing receipt it just pushed the real
+                fields (Against Event, Received by…) down out of view, so it's
+                hidden in edit mode. */}
+            {!editingId && unpaidBills.length > 0 && !form.againstInvoice && (
               <div style={{ marginBottom: '1rem' }}>
                 <label className="form-label">Quick Select — Unpaid Invoices</label>
                 {/* v1.10.57 — reported (#44 item 2, @sangwanmail-eng):
