@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
-import { Receipt, Plus, Trash2, Search, Printer, Pencil } from 'lucide-react';
+import { Receipt, Plus, Trash2, Search, Printer, Pencil, Share2 } from 'lucide-react';
 import { getAllReceipts, saveReceipt, deleteReceipt, getAllBills, getProfile, getNextInvoiceNumber, saveBill, getAllClients, saveClient, getAllBookings } from '../store';
+import { openWhatsAppShare } from '../utils/share';
 import { formatCurrency, numberToWords, belongsToProfile, isUnassignedToBusiness, countsAsSales, businessKeyOf, localToday, amountDue, paymentStatusFor, isCancelledBill, groupEventBlocks } from '../utils';
 import UnassignedBanner from './UnassignedBanner';
 import { toast } from './Toast';
@@ -321,6 +322,34 @@ export default function ReceiptVoucher() {
     }, 100);
   };
 
+  // Share a receipt as a text summary. Prefers the OS share sheet (so the user
+  // can pick WhatsApp, Email, etc. and the PDF route is left to Print), and
+  // falls back to a WhatsApp deep-link prefilled with the client's saved phone
+  // on desktop / older browsers.
+  const shareReceipt = async (rcp) => {
+    const biz = profile?.businessName || 'Payment Receipt';
+    const lines = [
+      `*Payment Receipt — ${biz}*`,
+      `Receipt No: ${rcp.receiptNo}`,
+      rcp.date ? `Date: ${new Date(rcp.date).toLocaleDateString('en-IN')}` : '',
+      rcp.clientName ? `Received from: ${rcp.clientName}` : '',
+      `Amount: ${formatCurrency(rcp.amount)}`,
+      rcp.paymentMode ? `Mode: ${rcp.paymentMode}` : '',
+      rcp.againstInvoice ? `Against invoice: ${rcp.againstInvoice}` : '',
+      rcp.referenceNo ? `Reference: ${rcp.referenceNo}` : '',
+      '',
+      'Thank you.',
+    ].filter(Boolean);
+    const msg = lines.join('\n');
+    const match = clients.find(c => (c.name || '').trim().toLowerCase() === (rcp.clientName || '').trim().toLowerCase());
+    const phone = match?.phone || '';
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try { await navigator.share({ title: `Receipt ${rcp.receiptNo}`, text: msg }); return; }
+      catch (e) { if (e?.name === 'AbortError') return; /* else fall through */ }
+    }
+    openWhatsAppShare(phone, msg);
+  };
+
   // v1.10.67 (#66 item 12) — no money is owed on a cancelled invoice.
   // v1.10.74 - nor on quotes, challans or credit notes: real sales only.
   const unpaidBills = bills.filter(b => b.status !== 'paid' && countsAsSales(b));
@@ -568,6 +597,7 @@ export default function ReceiptVoucher() {
                     <td>
                       <div className="table-actions">
                         <button className="icon-btn icon-btn-blue" onClick={() => printReceipt(rcp)} title="Print"><Printer size={15} /></button>
+                        <button className="icon-btn icon-btn-green" onClick={() => shareReceipt(rcp)} title="Share (WhatsApp / apps)"><Share2 size={15} /></button>
                         <button className="icon-btn" onClick={() => openEdit(rcp)} title="Edit"><Pencil size={15} /></button>
                         <button className="icon-btn icon-btn-red" onClick={() => handleDelete(rcp.id)} title="Delete"><Trash2 size={15} /></button>
                       </div>
