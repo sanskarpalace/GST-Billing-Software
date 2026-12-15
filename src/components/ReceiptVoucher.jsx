@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { Receipt, Plus, Trash2, Search, Printer, Pencil, Share2 } from 'lucide-react';
-import { getAllReceipts, saveReceipt, deleteReceipt, getAllBills, getProfile, getNextInvoiceNumber, saveBill, getAllClients, saveClient, getAllBookings } from '../store';
+import { getAllReceipts, saveReceipt, deleteReceipt, getBillsList, getBill, getProfile, getNextInvoiceNumber, saveBill, getAllClients, saveClient, getAllBookings } from '../store';
 import { openWhatsAppShare } from '../utils/share';
 import { formatCurrency, numberToWords, belongsToProfile, isUnassignedToBusiness, countsAsSales, businessKeyOf, localToday, amountDue, paymentStatusFor, isCancelledBill, groupEventBlocks } from '../utils';
 import UnassignedBanner from './UnassignedBanner';
@@ -67,7 +67,7 @@ export default function ReceiptVoucher() {
 
   const loadData = async () => {
     try {
-      const [recs, bls, prof, cls, bkgs] = await Promise.all([getAllReceipts(), getAllBills(), getProfile(), getAllClients(), getAllBookings()]);
+      const [recs, bls, prof, cls, bkgs] = await Promise.all([getAllReceipts(), getBillsList(), getProfile(), getAllClients(), getAllBookings()]);
       setClients(cls || []);
       setEventBlocks((bkgs || []).filter(b => b.kind === 'block' && b.status !== 'cancelled'));
       // v1.10.66 (#64 item 2) — receipts belong to one business, like its
@@ -229,7 +229,11 @@ export default function ReceiptVoucher() {
         const kept = priorPayments.filter(p => p.receiptNo !== receiptNo);
         if (kept.length === priorPayments.length) return;
         const newTotal = kept.reduce((s, p) => s + (Number(p.amount) || 0), 0);
-        await saveBill({ ...bill, paidAmount: newTotal, status: statusFor(bill, newTotal), payments: kept }, { overwrite: true });
+        // The list row is _light (saveBill refuses it, and would drop line
+        // items); patch the full bill. payments is a top-level field, identical
+        // on both, so `kept` stays valid.
+        const full = bill._light ? await getBill(bill.id) : bill;
+        await saveBill({ ...full, paidAmount: newTotal, status: statusFor(full, newTotal), payments: kept }, { overwrite: true });
       };
       // If editing and the linked invoice changed (or was removed), scrub
       // the old link first.
@@ -268,7 +272,9 @@ export default function ReceiptVoucher() {
               ? priorPayments.map((p, i) => i === priorIdx ? nextEntry : p)
               : [...priorPayments, nextEntry];
             const newTotal = nextPayments.reduce((s, p) => s + (Number(p.amount) || 0), 0);
-            await saveBill({ ...bill, paidAmount: newTotal, status: statusFor(bill, newTotal), payments: nextPayments }, { overwrite: true });
+            // Patch the FULL bill — the list row is _light and saveBill refuses it.
+            const fullBill = bill._light ? await getBill(bill.id) : bill;
+            await saveBill({ ...fullBill, paidAmount: newTotal, status: statusFor(fullBill, newTotal), payments: nextPayments }, { overwrite: true });
           }
         } catch { /* non-fatal: receipt is saved; user can manually update the bill */ }
       }

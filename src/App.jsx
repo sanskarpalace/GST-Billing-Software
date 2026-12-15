@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useMemo, lazy, Suspense } from 'react';
 import { Home, FileText, Settings, Plus, Users, Package, BarChart3, Wallet, RefreshCw, Receipt, BookOpen, Moon, Sun, Download, X, ShoppingCart, ChevronDown, Building2, Pencil, HelpCircle, Search, Command, Bell, Calculator, Menu, BedDouble, LogOut } from 'lucide-react';
-import { getAllProfiles, saveProfile, getEnabledModules, getAllBills, getAllProducts, getStockAlertSettings, getAllClients, getNotificationSummary, runUpdateNow, getLockStatus, getWhoami, logout as apiLogout } from './store';
+import { getAllProfiles, saveProfile, getEnabledModules, getAllBills, getBill, getAllProducts, getStockAlertSettings, getAllClients, getNotificationSummary, runUpdateNow, getLockStatus, getWhoami, logout as apiLogout } from './store';
 
 // Sidebar sections the "manager" role does not see (admin keeps everything).
 // The API also enforces these — hiding is only the UI half.
@@ -514,27 +514,41 @@ function App() {
     setCurrentView('new');
   };
 
-  const handleEditInvoice = (bill) => {
+  // The Dashboard / Recurring lists now hand over lightweight rows (tagged
+  // _light, line items + terms trimmed to cut Neon egress). The editor needs
+  // the whole bill, so fetch it in full first. A row that is already full
+  // (ClientsView, Front Desk prefills) passes straight through. On a fetch
+  // failure we keep the row rather than block the user, and warn.
+  const ensureFullBill = async (bill) => {
+    if (!bill || !bill._light) return bill;
+    try { return await getBill(bill.id); }
+    catch { toast('Could not load the full invoice — some details may be missing', 'warning'); return bill; }
+  };
+
+  const handleEditInvoice = async (bill) => {
+    const full = await ensureFullBill(bill);
     setEditorKey((k) => k + 1);
     sessionStorage.removeItem('gst_invoiceDraft');
-    setEditingBill(bill);
+    setEditingBill(full);
     setCurrentView('new');
   };
 
   // v1.10.77 (#86) - Print from the Dashboard row: opens the invoice just long
   // enough to build the same PDF the invoice screen prints (same pages, HD),
   // prints it, and comes back.
-  const handlePrintInvoice = (bill) => {
+  const handlePrintInvoice = async (bill) => {
+    const full = await ensureFullBill(bill);
     setEditorKey((k) => k + 1);
     sessionStorage.removeItem('gst_invoiceDraft');
-    setEditingBill({ ...bill, _printOnOpen: true });
+    setEditingBill({ ...full, _printOnOpen: true });
     setCurrentView('new');
   };
 
-  const handleDuplicateInvoice = (bill) => {
+  const handleDuplicateInvoice = async (bill) => {
+    const full = await ensureFullBill(bill);
     setEditorKey((k) => k + 1);
     sessionStorage.removeItem('gst_invoiceDraft');
-    const clone = JSON.parse(JSON.stringify(bill));
+    const clone = JSON.parse(JSON.stringify(full));
     clone._isDuplicate = true;
     setEditingBill(clone);
     setCurrentView('new');
@@ -567,10 +581,11 @@ function App() {
     localStorage.setItem('freegstbill_pwa_dismissed_at', String(Date.now()));
   };
 
-  const handleConvertToInvoice = (bill) => {
+  const handleConvertToInvoice = async (bill) => {
+    const full = await ensureFullBill(bill);
     setEditorKey((k) => k + 1);
     sessionStorage.removeItem('gst_invoiceDraft');
-    const clone = JSON.parse(JSON.stringify(bill));
+    const clone = JSON.parse(JSON.stringify(full));
     clone._isDuplicate = true;
     clone._convertToType = 'tax-invoice';
     setEditingBill(clone);

@@ -242,8 +242,14 @@ function billListRow(bill) {
     _light: true,
     data: {
       details: d.details || {},
+      // amountDue() reads totals.tdsAmount — keep totals (small) so Outstanding,
+      // payment status and receipt prefills stay exact on list rows.
+      totals: d.totals || {},
       internalNote: d.internalNote || '',
       invoiceOptions: { currency: d.invoiceOptions && d.invoiceOptions.currency },
+      // Trimmed client (name + address) for the Receipts "Against Invoice"
+      // picker — full client comes from GET /api/bills/:id on edit.
+      client: d.client ? { name: d.client.name, address: d.client.address, phone: d.client.phone, email: d.client.email } : {},
       profile: {
         businessName: prof.businessName, gstin: prof.gstin,
         address: prof.address, phone: prof.phone, email: prof.email,

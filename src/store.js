@@ -257,13 +257,30 @@ export const getNextInvoiceNumber = async (prefix = 'INV', { peek = false, expli
 // to refuse silent overwrites — server returns 409 with an actionable
 // message that the UI can show as "Invoice number already exists".
 export const saveBill = async (bill, { overwrite = false } = {}) => {
+  // Guardrail: the lightweight list (getBillsList / GET ?list=1) returns rows
+  // tagged _light with their line items, terms and options trimmed out. Saving
+  // such a row would overwrite the stored bill with a gutted copy and lose that
+  // data. Any mutation (status, payment, cancel) must fetch the full bill first
+  // (getBill) and save that. Fail loud here rather than corrupt silently.
+  if (bill && bill._light) {
+    throw new Error('Refusing to save a lightweight bill row — fetch the full bill with getBill(id) first, then save that.');
+  }
   const qs = overwrite ? '?overwrite=1' : '';
   const res = await apiFetch(`${API}/bills${qs}`, { method: 'POST', body: JSON.stringify(bill) });
-  invalidateCache('bills');
+  invalidateCache('bills', 'billsList');
   return res;
 };
 
 export const getAllBills = () => cachedGet('bills', () => apiFetch(`${API}/bills`));
+
+// Lightweight list for Dashboard / Receipts — small rows (see billListRow on
+// the server). Cached separately from the full list. Rows are tagged _light;
+// to mutate/render/export one, fetch the full bill with getBill(id).
+export const getBillsList = () => cachedGet('billsList', () => apiFetch(`${API}/bills?list=1`));
+
+// One full bill (line items, totals, profile, terms) — for View / Edit /
+// Duplicate / Convert / PDF. Not cached: fetched on demand per action.
+export const getBill = (id) => apiFetch(`${API}/bills/${encodeURIComponent(id)}`);
 
 // Notification-badge counts, computed server-side in SQL (see /api/summary).
 // Returns { overdue, dueSoon, lowStock }, each { count, sig, sample[≤3] }.
@@ -281,7 +298,7 @@ export const getNotificationSummary = ({ today, dueSoonEnd, stockThreshold } = {
 
 export const deleteBill = async (id) => {
   const res = await apiFetch(`${API}/bills/${encodeURIComponent(id)}`, { method: 'DELETE' });
-  invalidateCache('bills');
+  invalidateCache('bills', 'billsList');
   return res;
 };
 
@@ -303,7 +320,7 @@ export const setBackupFolder = async (folder) => apiFetch(`${API}/backup-folder`
 export const getTrashedBills = async () => apiFetch(`${API}/trash`);
 export const restoreTrashedBill = async (id) => {
   const res = await apiFetch(`${API}/trash/${encodeURIComponent(id)}/restore`, { method: 'POST', body: JSON.stringify({}) });
-  invalidateCache('bills'); // restored bill rejoins the bills collection
+  invalidateCache('bills', 'billsList'); // restored bill rejoins the bills collection
   return res;
 };
 export const purgeTrashedBill = async (id) => apiFetch(`${API}/trash/${encodeURIComponent(id)}`, { method: 'DELETE' });
@@ -459,7 +476,7 @@ export const saveRecurring = async (item) => {
 // auto-fire, so both give identical invoices. Resolves to { invoiceNumber }.
 export const generateRecurringNow = async (id) => {
   const r = await apiFetch(`${API}/recurring/${encodeURIComponent(id)}/generate`, { method: 'POST', body: JSON.stringify({}) });
-  invalidateCache('recurring', 'bills'); // it also creates a new invoice
+  invalidateCache('recurring', 'bills', 'billsList'); // it also creates a new invoice
   return r;
 };
 

@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { FileText, Trash2, Plus, IndianRupee, Receipt, Edit3, TrendingUp, Search, Copy, X, CheckCircle, Clock, AlertTriangle, MessageCircle, Mail, StickyNote, Send, Package, Download, Printer, Ban, Undo2, Eye, BedDouble } from 'lucide-react';
 import HelpButton from './HelpButton';
-import { getAllBills, saveBill, getAllProducts, applyStockChanges, getProfile, getAllClients, getStockAlertSettings, saveReceipt, deleteReceipt, getAllReceipts, markSavedPdfCancelled, getAllRooms, getAllBookings } from '../store';
+import { getBillsList, getBill, saveBill, getAllProducts, applyStockChanges, getProfile, getAllClients, getStockAlertSettings, saveReceipt, deleteReceipt, getAllReceipts, markSavedPdfCancelled, getAllRooms, getAllBookings } from '../store';
 import { formatCurrency, INVOICE_TYPES, getFYOptions, numberToWords, belongsToProfile, salesSign, isCancelledBill, markPaidPatch, markUnpaidPatch, stockEffect, appliedStock, stockDelta, SALES_INVOICE_TYPES, localToday, amountDue, paymentStatusFor, bookingOccupiesDay } from '../utils';
 import { openWhatsAppShare } from '../utils/share';
 import PageHeader from './PageHeader';
@@ -247,6 +247,13 @@ export default function Dashboard({ onNew, onEdit, onPrint, onDuplicate, onConve
     };
   };
 
+  // The list now holds lightweight rows (line items/terms trimmed, tagged
+  // _light). Any action that needs the whole bill — render, PDF, or a save
+  // (status/payment/cancel), since saveBill refuses a _light row — fetches the
+  // full bill first. A row that is already full (e.g. just reconciled) passes
+  // through untouched.
+  const ensureFull = async (bill) => (bill && bill._light ? await getBill(bill.id) : bill);
+
   const bills = useMemo(
     () => allBills.filter(b => belongsToProfile(b, profile)),
     [allBills, profile],
@@ -395,7 +402,7 @@ export default function Dashboard({ onNew, onEdit, onPrint, onDuplicate, onConve
 
   const loadBills = async () => {
     try {
-      const data = await getAllBills();
+      const data = await getBillsList();
       // Local date (toISOString() is UTC: still yesterday in India until 05:30).
       const today = localToday();
 
@@ -465,13 +472,19 @@ export default function Dashboard({ onNew, onEdit, onPrint, onDuplicate, onConve
           // A cancelled invoice stays cancelled: restoring a payment must not
           // bring it back into totals and GST returns without its stock.
           const nextStatus = isCancelledBill(bill) ? 'cancelled' : paymentStatusFor(bill, totalPaid);
-          // Mutate the in-memory bill so setBills(data) below shows the
-          // reconciled value immediately; also queue the server write.
+          // Mutate the in-memory (lightweight) row so setBills(data) below shows
+          // the reconciled value immediately; the server write must patch the
+          // FULL bill (the row is _light — saveBill would refuse it, and would
+          // lose line items if it didn't), so fetch it first.
           bill.payments = merged;
           bill.paidAmount = totalPaid;
           bill.status = nextStatus;
           reconciled += missing.length;
-          reconcileWrites.push(saveBill(bill, { overwrite: true }).catch(() => null));
+          reconcileWrites.push(
+            getBill(bill.id)
+              .then(full => saveBill({ ...full, payments: merged, paidAmount: totalPaid, status: nextStatus }, { overwrite: true }))
+              .catch(() => null)
+          );
         }
         if (reconcileWrites.length) await Promise.allSettled(reconcileWrites);
       } catch { /* non-fatal — worst case, user still sees orphaned state */ }
@@ -492,7 +505,12 @@ export default function Dashboard({ onNew, onEdit, onPrint, onDuplicate, onConve
           && SALES_INVOICE_TYPES.includes(bill.invoiceType || 'tax-invoice');
       });
       if (dirty.length > 0) {
-        const updates = dirty.map(bill => { bill.status = 'overdue'; return saveBill(bill, { overwrite: true }); });
+        // Mark the in-memory row for immediate display, but persist against the
+        // FULL bill (rows are _light; saveBill refuses them).
+        const updates = dirty.map(bill => {
+          bill.status = 'overdue';
+          return getBill(bill.id).then(full => saveBill({ ...full, status: 'overdue' }, { overwrite: true }));
+        });
         await Promise.allSettled(updates);
       }
 
@@ -596,9 +614,10 @@ export default function Dashboard({ onNew, onEdit, onPrint, onDuplicate, onConve
     });
     if (ok) {
       try {
-        const [res] = await saveWithStock([planStock(bill, 'cancelled')], (b) => ({ ...b, status: 'cancelled', cancelledAt: new Date().toISOString() }));
+        const full = await ensureFull(bill); // planStock reads data.items; saveBill refuses _light rows
+        const [res] = await saveWithStock([planStock(full, 'cancelled')], (b) => ({ ...b, status: 'cancelled', cancelledAt: new Date().toISOString() }));
         if (res.status === 'rejected') throw res.reason;
-        syncSavedPdfs([bill], true);
+        syncSavedPdfs([full], true);
         toast('Invoice cancelled & stock restored', 'success');
         loadBills();
       } catch { toast('Failed to cancel', 'error'); }
@@ -611,25 +630,29 @@ export default function Dashboard({ onNew, onEdit, onPrint, onDuplicate, onConve
   };
 
   const changeStatus = async (bill, newStatus) => {
+    // The list row is _light (no line items) and saveBill refuses it, so work
+    // from the full bill: planStock reads data.items and markPaidPatch needs the
+    // real totals/payments.
+    const full = await ensureFull(bill);
     // v1.10.67 (#66 item 12) / v1.10.76 - moving into or out of Cancelled moves
     // the stock (into it from the dropdown too, which used to skip that).
-    const plan = isCancelledBill(bill) !== (newStatus === 'cancelled') ? planStock(bill, newStatus) : { bill, changes: {} };
+    const plan = isCancelledBill(full) !== (newStatus === 'cancelled') ? planStock(full, newStatus) : { bill: full, changes: {} };
     const updated = { ...plan.bill, status: newStatus };
     if (newStatus === 'cancelled') updated.cancelledAt = new Date().toISOString();
     else delete updated.cancelledAt;
     if (newStatus === 'paid') {
       // Also records a payment for the balance, so payment history and
       // reports agree with the status (see markPaidPatch).
-      Object.assign(updated, markPaidPatch(bill));
+      Object.assign(updated, markPaidPatch(full));
     }
-    if (newStatus === 'unpaid') Object.assign(updated, markUnpaidPatch(bill));
+    if (newStatus === 'unpaid') Object.assign(updated, markUnpaidPatch(full));
     await saveBill(updated, { overwrite: true });
     // A payment taken back also leaves the Receipts page.
-    for (const p of (bill.payments || []).filter((x) => !(updated.payments || []).includes(x))) {
+    for (const p of (full.payments || []).filter((x) => !(updated.payments || []).includes(x))) {
       if (p.id) deleteReceipt(p.id).catch(() => {});
     }
     try { await moveStock([plan]); } catch { /* the status change is saved */ }
-    if (isCancelledBill(bill) !== (updated.status === 'cancelled')) syncSavedPdfs([bill], updated.status === 'cancelled');
+    if (isCancelledBill(full) !== (updated.status === 'cancelled')) syncSavedPdfs([full], updated.status === 'cancelled');
     toast(updated.status === newStatus
       ? `Marked as ${STATUS_CONFIG[newStatus].label}`
       : `Payments recorded with a receipt remain, so it is ${STATUS_CONFIG[updated.status]?.label || updated.status}`, 'info');
@@ -674,7 +697,9 @@ export default function Dashboard({ onNew, onEdit, onPrint, onDuplicate, onConve
     if (!isFinite(amount) || amount <= 0) {
       toast('Enter a positive payment amount', 'warning'); return;
     }
-    const bill = paymentModal;
+    // Full bill: saveBill refuses the _light row, and the receipt wants the
+    // client address / profile that the list row trims out.
+    const bill = await ensureFull(paymentModal);
     const alreadyPaid = Number(bill.paidAmount) || 0;
     // What is left to receive: the total less TDS the client deducts.
     const outstanding = Math.max(0, amountDue(bill) - alreadyPaid);
@@ -756,6 +781,7 @@ export default function Dashboard({ onNew, onEdit, onPrint, onDuplicate, onConve
       confirmLabel: 'Delete payment',
       tone: 'danger',
     })) return;
+    bill = await ensureFull(bill); // saveBill refuses the _light row
     const target = (bill.payments || [])[idx];
     const payments = (bill.payments || []).filter((_, i) => i !== idx);
     const totalPaid = payments.reduce((s, p) => s + (Number(p.amount) || 0), 0);
@@ -795,7 +821,9 @@ export default function Dashboard({ onNew, onEdit, onPrint, onDuplicate, onConve
 
   const saveEditedPayment = async () => {
     if (!editPaymentModal) return;
-    const { bill, idx, form } = editPaymentModal;
+    let { bill } = editPaymentModal;
+    const { idx, form } = editPaymentModal;
+    bill = await ensureFull(bill); // saveBill refuses the _light row; receipt wants client address
     const newAmount = parseFloat(form.amount);
     if (!isFinite(newAmount) || newAmount <= 0) {
       toast('Enter a positive amount', 'warning'); return;
@@ -880,7 +908,7 @@ export default function Dashboard({ onNew, onEdit, onPrint, onDuplicate, onConve
   const bulkMarkStatus = async (newStatus) => {
     // v1.10.76 (#83) - payment statuses only apply to real sales; a ticked
     // quotation or challan is left alone unless it is being un-cancelled.
-    const sel = getSelectedBills().filter((b) => isCancelledBill(b) || SALES_INVOICE_TYPES.includes(b.invoiceType || 'tax-invoice'));
+    let sel = getSelectedBills().filter((b) => isCancelledBill(b) || SALES_INVOICE_TYPES.includes(b.invoiceType || 'tax-invoice'));
     if (sel.length === 0) { toast('Payment status only applies to tax invoices and bills of supply', 'info'); return; }
     if (!await confirmAction({
       title: `Mark ${sel.length} invoice${sel.length !== 1 ? 's' : ''} as ${STATUS_CONFIG[newStatus]?.label || newStatus}?`,
@@ -896,6 +924,9 @@ export default function Dashboard({ onNew, onEdit, onPrint, onDuplicate, onConve
        // the same fix on the single-row path (P1 #18).
       // Invoices being brought back from Cancelled take their stock out
       // again, as on the single-row dropdown.
+      // The selected rows are _light (no line items); fetch the full bills so
+      // planStock/markPaidPatch see real data and saveBill accepts them.
+      sel = await Promise.all(sel.map(ensureFull));
       const plans = sel.map((b) => (isCancelledBill(b) ? planStock(b, newStatus) : { bill: b, changes: {} }));
       const results = await saveWithStock(plans, (b) => {
         const patch = { ...b, status: newStatus };
@@ -922,7 +953,7 @@ export default function Dashboard({ onNew, onEdit, onPrint, onDuplicate, onConve
   };
 
   const bulkCancel = async () => {
-    const sel = getSelectedBills().filter(b => !isCancelledBill(b));
+    let sel = getSelectedBills().filter(b => !isCancelledBill(b));
     if (sel.length === 0) return;
     if (!await confirmAction({
       title: `Cancel ${sel.length} invoice${sel.length !== 1 ? 's' : ''}?`,
@@ -932,6 +963,7 @@ export default function Dashboard({ onNew, onEdit, onPrint, onDuplicate, onConve
     })) return;
     setBulkBusy(true);
     try {
+      sel = await Promise.all(sel.map(ensureFull)); // _light rows → full for planStock + saveBill
       const at = new Date().toISOString();
       const results = await saveWithStock(sel.map((b) => planStock(b, 'cancelled')), (b) => ({ ...b, status: 'cancelled', cancelledAt: at }));
       const failed = results.filter(r => r.status === 'rejected').length;
@@ -944,9 +976,12 @@ export default function Dashboard({ onNew, onEdit, onPrint, onDuplicate, onConve
     setBulkBusy(false);
   };
 
-  const bulkExportJSON = () => {
-    const sel = getSelectedBills();
-    if (sel.length === 0) return;
+  const bulkExportJSON = async () => {
+    const selRaw = getSelectedBills();
+    if (selRaw.length === 0) return;
+    // The list rows are _light (line items trimmed). A backup must carry the
+    // whole bill, so fetch each in full before writing the file.
+    const sel = await Promise.all(selRaw.map(ensureFull));
     // Lightweight "give me these N bills as a portable file". Different from
     // the full Settings → Export Backup — this is a per-selection share, e.g.
     // for sending a CA only Q1 invoices. Could be re-imported via the
@@ -1018,7 +1053,8 @@ export default function Dashboard({ onNew, onEdit, onPrint, onDuplicate, onConve
       let ok = 0;
       for (let i = 0; i < sel.length; i++) {
         if (window.__fgsbBulkAbort) break;
-        const bill = sel[i];
+        // Rows are _light (no line items); fetch the full bill to render it.
+        const bill = await ensureFull(sel[i]);
         const data = bill.data || {};
         // Progress every 5 invoices (or every one for very small batches).
         if (sel.length > 5 && (i % 5 === 0)) {
@@ -1084,6 +1120,7 @@ export default function Dashboard({ onNew, onEdit, onPrint, onDuplicate, onConve
   // actual PDF via navigator.share (with a text-only URL fallback on
   // desktop / browsers that don't support file sharing yet).
   const generateSingleBillPdfBlob = async (bill) => {
+    bill = await ensureFull(bill); // list rows are _light (no line items)
     const data = bill.data || {};
     const { jsPDF } = await import('jspdf');
     const html2canvas = (await import('html2canvas')).default;
@@ -1736,7 +1773,7 @@ export default function Dashboard({ onNew, onEdit, onPrint, onDuplicate, onConve
                             in the ⋯ menu instead of a long row of icons. */}
                         <div className="table-actions" style={{ justifyContent: 'center' }}>
                           {bill.data && (
-                            <button className="icon-btn icon-btn-blue" onClick={() => setViewBill(bill)} title="View"
+                            <button className="icon-btn icon-btn-blue" onClick={async () => { try { setViewBill(await ensureFull(bill)); } catch { toast('Failed to load invoice', 'error'); } }} title="View"
                               aria-label={`View ${bill.invoiceNumber}`}><Eye size={15} /></button>
                           )}
                           {!readOnly && (
