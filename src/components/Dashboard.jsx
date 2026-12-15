@@ -1,8 +1,8 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
-import { FileText, Trash2, Plus, IndianRupee, Receipt, Edit3, TrendingUp, Search, Copy, X, CheckCircle, Clock, AlertTriangle, MessageCircle, Mail, StickyNote, Send, Package, Download, Printer, Ban, Undo2, Eye } from 'lucide-react';
+import { FileText, Trash2, Plus, IndianRupee, Receipt, Edit3, TrendingUp, Search, Copy, X, CheckCircle, Clock, AlertTriangle, MessageCircle, Mail, StickyNote, Send, Package, Download, Printer, Ban, Undo2, Eye, BedDouble } from 'lucide-react';
 import HelpButton from './HelpButton';
-import { getAllBills, saveBill, getAllProducts, applyStockChanges, getProfile, getAllClients, getStockAlertSettings, saveReceipt, deleteReceipt, getAllReceipts, markSavedPdfCancelled } from '../store';
-import { formatCurrency, INVOICE_TYPES, getFYOptions, numberToWords, belongsToProfile, salesSign, isCancelledBill, markPaidPatch, markUnpaidPatch, stockEffect, appliedStock, stockDelta, SALES_INVOICE_TYPES, localToday, amountDue, paymentStatusFor } from '../utils';
+import { getAllBills, saveBill, getAllProducts, applyStockChanges, getProfile, getAllClients, getStockAlertSettings, saveReceipt, deleteReceipt, getAllReceipts, markSavedPdfCancelled, getAllRooms, getAllBookings } from '../store';
+import { formatCurrency, INVOICE_TYPES, getFYOptions, numberToWords, belongsToProfile, salesSign, isCancelledBill, markPaidPatch, markUnpaidPatch, stockEffect, appliedStock, stockDelta, SALES_INVOICE_TYPES, localToday, amountDue, paymentStatusFor, bookingOccupiesDay } from '../utils';
 import { openWhatsAppShare } from '../utils/share';
 import PageHeader from './PageHeader';
 import LockButton from './LockButton';
@@ -334,11 +334,64 @@ export default function Dashboard({ onNew, onEdit, onPrint, onDuplicate, onConve
     try { return localStorage.getItem('freegstbill_startedDismissed') === '1'; } catch { return false; }
   });
   const [lowStockProducts, setLowStockProducts] = useState([]);
+  // For the headline cards: receipts (today's collection), rooms + bookings
+  // (today's occupancy). Loaded once on mount alongside the other dashboard data.
+  const [receipts, setReceipts] = useState([]);
+  const [rooms, setRooms] = useState([]);
+  const [bookings, setBookings] = useState([]);
 
   // v1.10.4 — audit M14. getFYOptions is date-based (only changes across
   // April-1 boundary); memoize with an empty dep so we run it once per
   // component mount, not on every render.
   const fyOptions = useMemo(() => getFYOptions(), []);
+
+  // ── Headline cards (hotel daily view) ──────────────────────────────────────
+  // Today's Collection: cash actually received today. Receipts are the money-in
+  // ledger (every recorded bill payment also writes a receipt, and event
+  // advances are standalone receipts), so summing receipts dated today is the
+  // single source with no double-counting. Scoped to the active business.
+  const todayStr = localToday();
+  const monthPrefix = todayStr.slice(0, 7); // YYYY-MM
+  const todayCollection = useMemo(() => {
+    let sum = 0;
+    for (const r of receipts) {
+      if (r?.date !== todayStr) continue;
+      if (!belongsToProfile({ ownerGstin: r.ownerGstin, ownerName: r.ownerName }, profile)) continue;
+      sum += Number(r.amount) || 0;
+    }
+    return sum;
+  }, [receipts, todayStr, profile]);
+
+  // This Month's Revenue: real sales billed in the current calendar month
+  // (same real-sales rule as the old Total Invoiced — cancelled/quote/proforma/
+  // challan excluded, credit notes subtract). By currency, like the old cards.
+  const monthRevenue = useMemo(() => {
+    const byCurrency = {};
+    for (const b of bills) {
+      if (!belongsToProfile(b, profile)) continue;
+      if ((b.invoiceDate || '').slice(0, 7) !== monthPrefix) continue;
+      const sign = salesSign(b);
+      if (sign === 0) continue;
+      const cur = b.currency || b.data?.invoiceOptions?.currency || 'INR';
+      byCurrency[cur] = (byCurrency[cur] || 0) + sign * (b.totalAmount || 0);
+    }
+    return byCurrency;
+  }, [bills, monthPrefix, profile]);
+
+  // Rooms Occupied Today: guest rooms (halls excluded) held by an active
+  // booking today, over total guest rooms. Mirrors FrontDesk's occupancy.
+  const occupancy = useMemo(() => {
+    const guestRooms = rooms.filter(r => !r.isHall);
+    const total = guestRooms.length;
+    if (!total) return { occupied: 0, total: 0, pct: 0 };
+    const occupiedIds = new Set();
+    for (const b of bookings) {
+      if (!bookingOccupiesDay(b, todayStr)) continue;
+      for (const id of (b.roomIds || [])) occupiedIds.add(id);
+    }
+    const occupied = guestRooms.filter(r => occupiedIds.has(r.id)).length;
+    return { occupied, total, pct: Math.round((occupied / total) * 100) };
+  }, [rooms, bookings, todayStr]);
 
   const loadBills = async () => {
     try {
@@ -454,6 +507,11 @@ export default function Dashboard({ onNew, onEdit, onPrint, onDuplicate, onConve
     loadBills();
     getProfile().then(p => setProfileState(p)).catch(() => {});
     getAllClients().then(c => setClients(c)).catch(() => {});
+    // Headline cards: today's collection (receipts) + today's occupancy (rooms,
+    // bookings). Best-effort — a failure just leaves that card at a dash.
+    getAllReceipts().then(r => setReceipts(Array.isArray(r) ? r : [])).catch(() => {});
+    getAllRooms().then(r => setRooms(Array.isArray(r) ? r : [])).catch(() => {});
+    getAllBookings().then(b => setBookings(Array.isArray(b) ? b : [])).catch(() => {});
     // Pull the stock-alert config alongside products so the Dashboard's
     // low-stock card honours the user's threshold + on/off preference.
     Promise.all([
@@ -1389,30 +1447,43 @@ export default function Dashboard({ onNew, onEdit, onPrint, onDuplicate, onConve
       )}
 
       <div className="stats-grid stats-grid-4">
+        {/* Today's Collection — cash received today (receipts ledger, INR). */}
         <div className="stat-card">
           <div className="stat-icon stat-icon-blue"><IndianRupee size={22} /></div>
           <div style={{ flex: 1 }}>
-            <p className="stat-label">Total Invoiced</p>
-            {Object.entries(stats.byCurrency).map(([cur, v]) => (
-              <div key={cur} className="stat-value" style={{ fontSize: Object.keys(stats.byCurrency).length > 1 ? '1.1rem' : undefined }}>
-                {formatCurrency(v.total, cur)}
-              </div>
-            ))}
-            {Object.keys(stats.byCurrency).length === 0 && <h2 className="stat-value">—</h2>}
+            <p className="stat-label">Today's Collection</p>
+            <h2 className="stat-value">{formatCurrency(todayCollection, 'INR')}</h2>
+            <p className="stat-label" style={{ marginTop: 2, fontSize: '0.7rem', opacity: 0.7 }}>received today</p>
           </div>
         </div>
+        {/* This Month's Revenue — real sales billed this calendar month. */}
         <div className="stat-card">
           <div className="stat-icon stat-icon-green"><TrendingUp size={22} /></div>
           <div style={{ flex: 1 }}>
-            <p className="stat-label">Tax Collected</p>
-            {Object.entries(stats.byCurrency).map(([cur, v]) => (
-              <div key={cur} className="stat-value stat-value-green" style={{ fontSize: Object.keys(stats.byCurrency).length > 1 ? '1.1rem' : undefined }}>
-                {formatCurrency(v.tax, cur)}
+            <p className="stat-label">This Month's Revenue</p>
+            {Object.entries(monthRevenue).map(([cur, v]) => (
+              <div key={cur} className="stat-value stat-value-green" style={{ fontSize: Object.keys(monthRevenue).length > 1 ? '1.1rem' : undefined }}>
+                {formatCurrency(v, cur)}
               </div>
             ))}
-            {Object.keys(stats.byCurrency).length === 0 && <h2 className="stat-value stat-value-green">—</h2>}
+            {Object.keys(monthRevenue).length === 0 && <h2 className="stat-value stat-value-green">{formatCurrency(0, 'INR')}</h2>}
+            <p className="stat-label" style={{ marginTop: 2, fontSize: '0.7rem', opacity: 0.7 }}>billed this month</p>
           </div>
         </div>
+        {/* Rooms Occupied Today — guest rooms held by an active booking today. */}
+        <div className="stat-card">
+          <div className="stat-icon stat-icon-purple"><BedDouble size={22} /></div>
+          <div style={{ flex: 1 }}>
+            <p className="stat-label">Rooms Occupied</p>
+            {occupancy.total > 0
+              ? <h2 className="stat-value stat-value-purple">{occupancy.occupied} / {occupancy.total}</h2>
+              : <h2 className="stat-value stat-value-purple">—</h2>}
+            <p className="stat-label" style={{ marginTop: 2, fontSize: '0.7rem', opacity: 0.7 }}>
+              {occupancy.total > 0 ? `${occupancy.pct}% today` : 'no rooms set up'}
+            </p>
+          </div>
+        </div>
+        {/* Outstanding — unpaid balance across all live sales (existing stats). */}
         <div className="stat-card">
           <div className="stat-icon stat-icon-amber"><Clock size={22} /></div>
           <div style={{ flex: 1 }}>
@@ -1422,12 +1493,9 @@ export default function Dashboard({ onNew, onEdit, onPrint, onDuplicate, onConve
                 {formatCurrency(v.unpaid, cur)}
               </div>
             ))}
-            {Object.keys(stats.byCurrency).length === 0 && <h2 className="stat-value stat-value-amber">—</h2>}
+            {Object.keys(stats.byCurrency).length === 0 && <h2 className="stat-value stat-value-amber">{formatCurrency(0, 'INR')}</h2>}
+            <p className="stat-label" style={{ marginTop: 2, fontSize: '0.7rem', opacity: 0.7 }}>unpaid balance</p>
           </div>
-        </div>
-        <div className="stat-card">
-          <div className="stat-icon stat-icon-purple"><Receipt size={22} /></div>
-          <div><p className="stat-label">Invoices</p><h2 className="stat-value stat-value-purple">{stats.count}</h2></div>
         </div>
       </div>
 

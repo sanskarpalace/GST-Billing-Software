@@ -1633,6 +1633,21 @@ export const isUnassignedToBusiness = (record) => {
  * Returns TRUE when it cannot be determined, so an un-attributable record is
  * always visible rather than silently lost.
  */
+// Whether a booking physically holds a room on `day` — for occupancy counts on
+// the Dashboard. Mirrors FrontDesk's occupiesToday: a checked-in stay holds the
+// room through checkout day + any overstay (only a real checkout frees it);
+// reserved stays hold checkIn..checkOut (checkout day free for the next guest);
+// event blocks are inclusive of both ends. day is a YYYY-MM-DD string.
+export const bookingOccupiesDay = (b, day) => {
+  if (!b) return false;
+  const st = b.status || '';
+  if (st === 'cancelled' || st === 'checked-out' || st === 'released') return false;
+  if (!b.checkIn || !b.checkOut) return false;
+  if (b.kind !== 'block' && st === 'checked-in') return (b.checkIn || '') <= day;
+  if (b.kind === 'block') return b.checkIn <= day && day <= b.checkOut;
+  return b.checkIn <= day && day < b.checkOut;
+};
+
 export const belongsToProfile = (record, profile) => {
   if (!profile) return true;                     // no active business — show everything
   const seller = getRecordSeller(record);
