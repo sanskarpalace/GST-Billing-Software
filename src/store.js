@@ -59,12 +59,24 @@ export function invalidateCache(...keys) {
   keys.forEach((k) => _readCache.delete(k));
 }
 
-// Fresh-on-return: when the tab becomes visible again (a viewer comes back to
-// the app), drop cached reads so the next screen load fetches current data.
-// Cheap — it only forces a refetch when someone actually returns and navigates.
+// Fresh-on-return: when the tab becomes visible again, drop cached reads so the
+// next screen load fetches current data — BUT only after a real absence.
+// v1.10.x (egress) - this used to fire on EVERY visibilitychange. On a phone,
+// switching to WhatsApp and back fires it constantly, and each return forced a
+// full re-download of the heavy collections (bills carry an embedded logo /
+// signature / stamp, so getAllBills is large). With the 60s TTL already bounding
+// staleness, clearing on every flick was the main driver of the Neon egress
+// blow-out. Now we only clear when the tab was hidden longer than the TTL — a
+// quick flick reuses the cache, a genuine "came back later" gets fresh data.
 if (typeof document !== 'undefined') {
+  let hiddenAt = 0;
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') invalidateCache();
+    if (document.visibilityState === 'hidden') {
+      hiddenAt = Date.now();
+    } else if (document.visibilityState === 'visible') {
+      if (hiddenAt && (Date.now() - hiddenAt) >= READ_CACHE_TTL_MS) invalidateCache();
+      hiddenAt = 0;
+    }
   });
 }
 
