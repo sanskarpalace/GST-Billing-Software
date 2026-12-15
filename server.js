@@ -231,10 +231,44 @@ function stripBillImages(bill) {
   return { ...bill, data: { ...bill.data, profile: { ...prof, logo: '', signature: '', stamp: '' } } };
 }
 
+// Lightweight row for list screens — keeps every top-level field but trims the
+// heavy nested `data` to just what a list needs. Mirrors api/index.js billListRow.
+// `_light: true` marks it so the client guards against saving a trimmed row.
+function billListRow(bill) {
+  const d = (bill && bill.data) || {};
+  const prof = d.profile || {};
+  return {
+    ...bill,
+    _light: true,
+    data: {
+      details: d.details || {},
+      internalNote: d.internalNote || '',
+      invoiceOptions: { currency: d.invoiceOptions && d.invoiceOptions.currency },
+      profile: {
+        businessName: prof.businessName, gstin: prof.gstin,
+        address: prof.address, phone: prof.phone, email: prof.email,
+      },
+    },
+  };
+}
+
 app.get('/api/bills', (req, res) => {
   const bills = readAllFromDir('bills');
   bills.sort((a, b) => new Date(b.invoiceDate) - new Date(a.invoiceDate));
-  res.json(bills.map(stripBillImages));
+  const light = req.query.list === '1' || req.query.list === 'true';
+  res.json(light ? bills.map(billListRow) : bills.map(stripBillImages));
+});
+
+// Full single bill — for View / Edit / Duplicate / Convert / PDF.
+app.get('/api/bills/:id', (req, res) => {
+  const fname = safeFileName(req.params.id) + '.json';
+  const filePath = path.join(DATA_DIR, 'bills', fname);
+  if (!fs.existsSync(filePath)) return res.status(404).json({ error: 'Bill not found' });
+  try {
+    res.json(JSON.parse(fs.readFileSync(filePath, 'utf8')));
+  } catch {
+    res.status(500).json({ error: 'Failed to read bill' });
+  }
 });
 
 // Notification-badge summary — mirrors the online /api/summary (api/index.js)

@@ -322,10 +322,44 @@ function stripBillImages(bill) {
   return { ...bill, data: { ...bill.data, profile: { ...prof, logo: '', signature: '', stamp: '' } } };
 }
 
+// Lightweight row for list screens (Dashboard, Receipts). Keeps every top-level
+// field (so KPIs, filters, status/payment display all work) but trims the heavy
+// nested `data` to just what a list needs: header details, the small profile
+// text (no images), the sticky note, and the currency. Line items, terms,
+// notes, extra sections and invoice options are dropped — they're only needed
+// to render/edit a single bill, which the client fetches full via /api/bills/:id.
+// `_light: true` marks it so the client guards against saving a trimmed row.
+function billListRow(bill) {
+  const d = bill?.data || {};
+  const prof = d.profile || {};
+  return {
+    ...bill,
+    _light: true,
+    data: {
+      details: d.details || {},
+      internalNote: d.internalNote || '',
+      invoiceOptions: { currency: d.invoiceOptions?.currency },
+      profile: {
+        businessName: prof.businessName, gstin: prof.gstin,
+        address: prof.address, phone: prof.phone, email: prof.email,
+      },
+    },
+  };
+}
+
 app.get('/api/bills', h(async (req, res) => {
   const bills = await readAll('bills');
   bills.sort((a, b) => new Date(b.invoiceDate) - new Date(a.invoiceDate));
-  res.json(bills.map(stripBillImages));
+  const light = req.query.list === '1' || req.query.list === 'true';
+  res.json(light ? bills.map(billListRow) : bills.map(stripBillImages));
+}));
+
+// Full single bill — for View / Edit / Duplicate / Convert / PDF, which need the
+// line items etc. the list omits.
+app.get('/api/bills/:id', h(async (req, res) => {
+  const bill = await readOne('bills', req.params.id);
+  if (!bill) return res.status(404).json({ error: 'Bill not found' });
+  res.json(bill);
 }));
 
 app.post('/api/bills', h(async (req, res) => {
