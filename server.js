@@ -223,10 +223,18 @@ function deleteFile(filePath) {
 // ========================
 // BILLS
 // ========================
+// Mirror api/index.js: strip the heavy base64 logo/signature/stamp from the
+// bills LIST (rendering uses the live profile). Keeps network transfer low.
+function stripBillImages(bill) {
+  const prof = bill && bill.data && bill.data.profile;
+  if (!prof || !(prof.logo || prof.signature || prof.stamp)) return bill;
+  return { ...bill, data: { ...bill.data, profile: { ...prof, logo: '', signature: '', stamp: '' } } };
+}
+
 app.get('/api/bills', (req, res) => {
   const bills = readAllFromDir('bills');
   bills.sort((a, b) => new Date(b.invoiceDate) - new Date(a.invoiceDate));
-  res.json(bills);
+  res.json(bills.map(stripBillImages));
 });
 
 // Notification-badge summary — mirrors the online /api/summary (api/index.js)

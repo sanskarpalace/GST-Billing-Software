@@ -228,6 +228,25 @@ export default function Dashboard({ onNew, onEdit, onPrint, onDuplicate, onConve
   // paint, before the prop has arrived.
   const profile = activeProfile ?? profileState;
 
+  // Bills no longer store the base64 logo/signature/stamp (stripped to keep Neon
+  // egress down — see store/api). Rendering a bill (PDF or the View modal) pulls
+  // those images from the LIVE business profile. Old bills that still carry the
+  // images keep using their own. Everything else comes from the bill's snapshot.
+  const profileForBill = (snap) => {
+    const p = snap || {};
+    if (p.logo || p.signature || p.stamp) return p;
+    const live = profile || {};
+    return {
+      ...p,
+      logo: live.logo || '',
+      signature: live.signature || '',
+      stamp: live.stamp || '',
+      logoHeight: p.logoHeight ?? live.logoHeight,
+      signatureHeight: p.signatureHeight ?? live.signatureHeight,
+      stampHeight: p.stampHeight ?? live.stampHeight,
+    };
+  };
+
   const bills = useMemo(
     () => allBills.filter(b => belongsToProfile(b, profile)),
     [allBills, profile],
@@ -949,7 +968,7 @@ export default function Dashboard({ onNew, onEdit, onPrint, onDuplicate, onConve
         }
         await new Promise((resolve) => {
           root.render(createElement(InvoicePreviewMod.default, {
-            profile: data.profile, client: data.client, details: data.details, items: data.items,
+            profile: profileForBill(data.profile), client: data.client, details: data.details, items: data.items,
             totals: data.totals, invoiceType: data.invoiceType, customTerms: data.customTerms,
             customNotes: data.customNotes, extraSections: data.extraSections, options: data.invoiceOptions,
             cancelled: bill.status === 'cancelled',
@@ -1020,7 +1039,7 @@ export default function Dashboard({ onNew, onEdit, onPrint, onDuplicate, onConve
     try {
       await new Promise((resolve) => {
         root.render(createElement(InvoicePreviewMod.default, {
-          profile: data.profile, client: data.client, details: data.details, items: data.items,
+          profile: profileForBill(data.profile), client: data.client, details: data.details, items: data.items,
           totals: data.totals, invoiceType: data.invoiceType, customTerms: data.customTerms,
           customNotes: data.customNotes, extraSections: data.extraSections, options: data.invoiceOptions,
           cancelled: bill.status === 'cancelled',
@@ -1702,7 +1721,7 @@ export default function Dashboard({ onNew, onEdit, onPrint, onDuplicate, onConve
           onClose={() => setViewBill(null)}
           onPrint={() => onPrint(viewBill)}
           cancelled={isCancelledBill(viewBill)}
-          profile={viewBill.data.profile}
+          profile={profileForBill(viewBill.data.profile)}
           client={viewBill.data.client || {}}
           details={viewBill.data.details || {}}
           items={viewBill.data.items || []}

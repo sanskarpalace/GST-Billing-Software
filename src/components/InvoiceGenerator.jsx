@@ -1837,6 +1837,12 @@ export default function InvoiceGenerator({ onBack, profile: profileProp, editing
       ? 'overdue'
       : computedStatus;
 
+    // Profile snapshot stored on the bill, minus the heavy base64 images.
+    const billProfileSnapshot = (() => {
+      const { logo, signature, stamp, ...rest } = (profile || {});
+      return rest;
+    })();
+
     const bill = {
       id: finalInvoiceNumber,
       clientName: client.name,
@@ -1857,7 +1863,13 @@ export default function InvoiceGenerator({ onBack, profile: profileProp, editing
       // Kept from the saved bill: rebuilt from scratch, they used to be lost.
       ...(keepCancelled ? { cancelledAt: serverCopy?.cancelledAt || editingBill.cancelledAt || null } : {}),
       ...(isIssued && (serverCopy?.convertedTo || editingBill.convertedTo) ? { convertedTo: serverCopy?.convertedTo || editingBill.convertedTo } : {}),
-      data: { profile, client, details: { ...details, invoiceNumber: finalInvoiceNumber }, items, totals, invoiceType, customTerms, customNotes, internalNote, extraSections, invoiceOptions: invoiceOptionsWithSnapshot, taxInclusive,
+      // Snapshot the profile WITHOUT the base64 logo / signature / stamp — those
+      // are large and every bill carried a copy, which blew up Neon egress on
+      // every getAllBills. Rendering (editor preview, Dashboard PDF/view) pulls
+      // the images from the LIVE business profile instead, so nothing visual is
+      // lost. Business text (name, address, GSTIN, bank) stays in the snapshot
+      // for historical accuracy.
+      data: { profile: billProfileSnapshot, client, details: { ...details, invoiceNumber: finalInvoiceNumber }, items, totals, invoiceType, customTerms, customNotes, internalNote, extraSections, invoiceOptions: invoiceOptionsWithSnapshot, taxInclusive,
         // A converted quotation/proforma/challan's stock moved to its invoice:
         // its own record stays empty, or a save would take the stock twice.
         stockApplied: isIssued && (serverCopy?.convertedTo || editingBill.convertedTo) ? {} : stockEffect(items, invoiceType, seedStatus) }

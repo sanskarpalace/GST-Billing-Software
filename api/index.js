@@ -309,10 +309,23 @@ function advanceDate(s, frequency, interval, anchorDay) {
 // ===========================================================================
 // BILLS
 // ===========================================================================
+// Each bill embeds a profile snapshot that includes the base64 logo / signature
+// / stamp. The bills LIST never needs those images (every render pulls them from
+// the live business profile), and shipping a copy with every bill was the main
+// driver of Neon network-transfer (egress). Strip them from the list response.
+// New bills no longer store them (see InvoiceGenerator), and this also shrinks
+// bills that still carry them — no data migration needed. Backups/exports read
+// the store directly and keep the full documents.
+function stripBillImages(bill) {
+  const prof = bill?.data?.profile;
+  if (!prof || !(prof.logo || prof.signature || prof.stamp)) return bill;
+  return { ...bill, data: { ...bill.data, profile: { ...prof, logo: '', signature: '', stamp: '' } } };
+}
+
 app.get('/api/bills', h(async (req, res) => {
   const bills = await readAll('bills');
   bills.sort((a, b) => new Date(b.invoiceDate) - new Date(a.invoiceDate));
-  res.json(bills);
+  res.json(bills.map(stripBillImages));
 }));
 
 app.post('/api/bills', h(async (req, res) => {
